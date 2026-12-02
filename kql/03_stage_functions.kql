@@ -1,0 +1,71 @@
+// Flattened, de-duplicated views of the raw JSON, read by the Dataflows.
+// arg_max keeps the latest row per key.
+
+.create-or-alter function with (folder = "stage") fn_stg_customer() {
+    loan_events_raw
+    | project CUSTOMER_ID       = tostring(customer.customer_id),
+              FULL_NAME         = tostring(customer.full_name),
+              DATE_OF_BIRTH     = todatetime(customer.date_of_birth),
+              GENDER            = tostring(customer.gender),
+              CITY              = tostring(customer.city),
+              STATE             = tostring(customer.state),
+              POSTCODE          = tostring(customer.postcode),
+              EMPLOYMENT_TYPE   = tostring(customer.employment_type),
+              ANNUAL_INCOME     = todouble(customer.annual_income),
+              ACCOUNT_OPEN_DATE = todatetime(customer.account_open_date),
+              KYC_STATUS        = tostring(customer.kyc_status),
+              CUSTOMER_STATUS   = tostring(customer.customer_status),
+              INGESTION_TS      = ingestion_time()
+    | summarize arg_max(INGESTION_TS, *) by CUSTOMER_ID
+}
+
+.create-or-alter function with (folder = "stage") fn_stg_application() {
+    loan_events_raw
+    | project APPLICATION_ID     = tostring(['application'].application_id),
+              CUSTOMER_ID        = tostring(customer.customer_id),
+              DEVICE_ID          = tostring(device.device_id),
+              APPLICATION_TS     = event_ts,
+              CHANNEL            = tostring(['application'].channel),
+              LOAN_PRODUCT       = tostring(['application'].loan_product),
+              REQUESTED_AMOUNT   = todouble(['application'].requested_amount),
+              TENURE_MONTHS      = toint(['application'].tenure_months),
+              INTEREST_RATE      = todouble(['application'].interest_rate),
+              PURPOSE            = tostring(['application'].purpose),
+              BRANCH_ID          = tostring(['application'].branch_cd),
+              APPLICATION_STATUS = tostring(['application'].application_status),
+              INGESTION_TS       = ingestion_time()
+    | summarize arg_max(INGESTION_TS, *) by APPLICATION_ID
+}
+
+.create-or-alter function with (folder = "stage") fn_stg_device() {
+    loan_events_raw
+    | project APPLICATION_ID = tostring(['application'].application_id),
+              DEVICE_ID      = tostring(device.device_id),
+              DEVICE_TYPE    = tostring(device.device_type),
+              OS_VERSION     = tostring(device.os_version),
+              BROWSER        = tostring(device.browser),
+              IP_ADDRESS     = tostring(device.ip_address),
+              LATITUDE       = todouble(device.latitude),
+              LONGITUDE      = todouble(device.longitude),
+              EVENT_TS       = event_ts,
+              INGESTION_TS   = ingestion_time()
+    | summarize arg_max(INGESTION_TS, *) by APPLICATION_ID
+}
+
+.create-or-alter function with (folder = "stage") fn_stg_fraud_alerts() {
+    fn_all_alerts()
+    | project APPLICATION_ID    = application_id,
+              FRAUD_REASON      = fraud_reason,
+              RULE_TYPE         = rule_type,
+              EVENT_TIME        = event_time,
+              DETECTED_AT       = detected_at,
+              DETECTION_SECONDS = detection_seconds
+}
+
+fn_stg_customer()     | take 10
+
+fn_stg_application()  | take 10
+
+fn_stg_device()       | take 10
+
+fn_stg_fraud_alerts() | take 10

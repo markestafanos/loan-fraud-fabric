@@ -1,12 +1,28 @@
-// =====================================================================
-// 01_tables.kql - run in the KQL queryset of the LoanFraudKQL database
-// Management commands start with a dot. Highlight ONE command and Run it.
-// =====================================================================
-// Raw landing table - Eventstream writes every application here (Bronze, like Darshil's Ingestion_table)
+// Eventhouse tables. Run each command on its own.
+
 .create table loan_events_raw (
- event_id: string,
- event_ts: datetime,
- customer: dynamic,
- application: dynamic,
- device: dynamic
+    event_id: string,
+    event_ts: datetime,
+    customer: dynamic,
+    application: dynamic,
+    device: dynamic
+)
+
+.create table fraud_alerts (
+    alert_id: string,
+    application_id: string,
+    customer_id: string,
+    state: string,
+    requested_amount: real,
+    fraud_reason: string,
+    risk_score: int,
+    rule_type: string,
+    event_time: datetime,
+    detected_at: datetime
+)
+
+.create table planted_fraud (
+    application_id: string,
+    scenario: string,
+    event_ts: datetime
 )

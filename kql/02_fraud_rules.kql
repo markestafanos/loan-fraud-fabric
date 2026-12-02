@@ -1,0 +1,105 @@
+// Real-time fraud rules in the Eventhouse.
+// 'application' is a reserved word in dot-commands, so it is written ['application'].
+
+// Row rules: checked on each application as it arrives
+.create-or-alter function with (folder = "fraud", docstring = "Row-level fraud rules used by the update policy")
+fn_fraud_rules() {
+    loan_events_raw
+    | extend application_id = tostring(['application'].application_id),
+             customer_id    = tostring(customer.customer_id),
+             state          = tostring(customer.state),
+             channel        = tostring(['application'].channel),
+             amount         = todouble(['application'].requested_amount),
+             income         = todouble(customer.annual_income),
+             kyc            = tostring(customer.kyc_status),
+             opened         = todatetime(customer.account_open_date),
+             dob            = todatetime(customer.date_of_birth),
+             lat            = todouble(device.latitude),
+             lon            = todouble(device.longitude)
+    | extend r_income    = amount > 10 * income,
+             r_offshore  = not(lat between (-44.0 .. -10.0) and lon between (112.0 .. 154.0)),
+             r_synthetic = kyc == "PENDING" and event_ts - opened < 30d
+                           and amount > 50000 and channel != "BRANCH",
+             r_underage  = (now() - dob) / 365.25d < 18
+    | where r_income or r_offshore or r_synthetic or r_underage
+    | extend reasons = set_difference(pack_array(
+                 iff(r_income,    "INCOME_MISMATCH", ""),
+                 iff(r_offshore,  "OFFSHORE_DEVICE", ""),
+                 iff(r_synthetic, "SYNTHETIC_ID",    ""),
+                 iff(r_underage,  "UNDERAGE",        "")), dynamic([""]))
+    | project alert_id         = strcat("ALR-", application_id),
+              application_id, customer_id, state,
+              requested_amount = amount,
+              fraud_reason     = strcat_array(reasons, ","),
+              risk_score       = toint(array_length(reasons) * 40),
+              rule_type        = "ROW",
+              event_time       = event_ts,
+              detected_at      = now()
+}
+
+fn_fraud_rules() | take 20
+
+// Update policy: runs fn_fraud_rules() on every new batch and appends to fraud_alerts
+.alter table fraud_alerts policy update @'[{"IsEnabled": true, "Source": "loan_events_raw", "Query": "fn_fraud_rules()", "IsTransactional": false, "PropagateIngestionProperties": false}]'
+
+.show table fraud_alerts policy update
+
+// Update policy failures in the last hour
+.show ingestion failures
+| where FailedOn > ago(1h) and OriginatesFromUpdatePolicy == true
+
+// Velocity rules: device farm (3+ customers per device) and burst (4+ apps per customer) in 10-minute windows
+.create-or-alter function with (folder = "fraud", docstring = "Device-farm and application-burst rules")
+fn_velocity_alerts(lookback: timespan) {
+    let base = loan_events_raw
+        | where event_ts > ago(lookback)
+        | project event_ts,
+                  application_id = tostring(['application'].application_id),
+                  customer_id    = tostring(customer.customer_id),
+                  state          = tostring(customer.state),
+                  device_id      = tostring(device.device_id),
+                  amount         = todouble(['application'].requested_amount);
+    let farm = base
+        | summarize customers = dcount(customer_id), apps = make_set(application_id)
+            by device_id, window = bin(event_ts, 10m)
+        | where customers >= 3
+        | mv-expand application_id = apps to typeof(string)
+        | project application_id, fraud_reason = "DEVICE_FARM";
+    let burst = base
+        | summarize n = count(), apps = make_set(application_id)
+            by customer_id, window = bin(event_ts, 10m)
+        | where n >= 4
+        | mv-expand application_id = apps to typeof(string)
+        | project application_id, fraud_reason = "APPLICATION_BURST";
+    union farm, burst
+    | summarize fraud_reason = strcat_array(make_set(fraud_reason), ",") by application_id
+    | join kind=inner base on application_id
+    | project alert_id = strcat("ALR-", application_id), application_id, customer_id, state,
+              requested_amount = amount, fraud_reason, risk_score = 60, rule_type = "VELOCITY",
+              event_time = event_ts, detected_at = now()
+}
+
+fn_velocity_alerts(1h) | take 20
+
+// All flagged applications, one row each (row + velocity alerts)
+.create-or-alter function with (folder = "fraud", docstring = "All flagged applications, one row each")
+fn_all_alerts() {
+    union fraud_alerts, fn_velocity_alerts(365d)
+    | mv-expand reason = split(fraud_reason, ",") to typeof(string)
+    | summarize reasons          = make_set(reason),
+                rule_types       = make_set(rule_type),
+                customer_id      = take_any(customer_id),
+                state            = take_any(state),
+                requested_amount = take_any(requested_amount),
+                event_time       = min(event_time),
+                row_detected_at  = min(iff(rule_type == "ROW", detected_at, datetime(null)))
+        by application_id
+    | project application_id, customer_id, state, requested_amount,
+              fraud_reason      = strcat_array(reasons, ","),
+              rule_type         = strcat_array(rule_types, "+"),
+              event_time,
+              detected_at       = row_detected_at,
+              detection_seconds = datetime_diff('millisecond', row_detected_at, event_time) / 1000.0
+}
+
+fn_all_alerts() | take 20

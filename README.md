@@ -21,8 +21,6 @@ All numbers come from one 60-minute run on the smallest Fabric capacity (F2). I 
 
 ### Recall by fraud type
 
-![Recall by scenario](docs/screenshots/kql_results.png)
-
 | Scenario | Planted | Caught | Recall |
 |---|---|---|---|
 | SYNTHETIC_ID | 93 | 93 | 100% |

@@ -39,26 +39,22 @@ All numbers come from one 60-minute run on the smallest Fabric capacity (F2). I 
 
 ## Architecture
 
-```
-Python producer (confluent-kafka)
-        |
-Azure Event Hubs (Kafka endpoint)
-        |
-Fabric Eventstream
-        |
-Eventhouse (KQL)  loan_events_raw          <- Bronze
-   |-- update policy -> fraud_alerts        (row rules, on every batch)
-   |-- fn_velocity_alerts()                 (10-minute window rules)
-   |-- Activator: query every minute -> email alert
-        |
-Dataflow Gen2 (x4) + Copy activities     [pipeline pl_loan_fraud_batch]
-        |
-Fabric SQL database
-   STAGE schema    flat landing tables
-   BUSINESS schema star schema, loaded by a stored procedure (MERGE)   <- Silver
-   VIEW_LAYER      reporting views for SQL users                       <- Gold
-        |
-Direct Lake semantic model (measures + RLS) -> Power BI report
+```mermaid
+flowchart TD
+    P["Python producer<br/>confluent-kafka"] --> EH["Azure Event Hubs<br/>Kafka endpoint"]
+    EH --> ES["Fabric Eventstream"]
+    ES --> RAW[("Eventhouse KQL<br/>loan_events_raw<br/>Bronze")]
+    RAW -->|update policy| FA["fraud_alerts<br/>row rules"]
+    RAW --> VEL["fn_velocity_alerts<br/>10-min window rules"]
+    FA --> ACT["Activator<br/>email alerts"]
+    FA --> DF["Dataflow Gen2 x4 + Copy<br/>pl_loan_fraud_batch"]
+    VEL --> DF
+    RAW --> DF
+    DF --> STG[("SQL database<br/>STAGE")]
+    STG -->|stored procedure MERGE| BUS[("BUSINESS<br/>star schema · Silver")]
+    BUS --> VW["VIEW_LAYER<br/>Gold views"]
+    BUS --> SM["Direct Lake semantic model<br/>measures + RLS"]
+    SM --> PBI["Power BI report"]
 ```
 
 ![Eventstream](docs/screenshots/eventstream.png)
